@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Whole video in one picture (search results)
 // @namespace    xgx-youtube
-// @version      3.0.0
+// @version      3.0.1
 // @description  Preview scenes, compare videos, search captions, hide unwanted content and find similar videos across YouTube.
 // @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
 // @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
@@ -32,7 +32,7 @@
 
   const css = el('style');
   css.textContent = `
-[data-wvp-hidden],html.wvp-hide-shorts :is(ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]){display:none!important}
+[data-wvp-hidden],html.wvp-hide-shorts :is(ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts],ytd-rich-shelf-renderer:has(ytm-shorts-lockup-view-model),ytd-shelf-renderer:has(ytm-shorts-lockup-view-model)){display:none!important}
 .wvp-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;font:500 13px/18px Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,#222)}
 .wvp-actions .wvp-btn{font-size:12px;padding:5px 10px;background:#8882}
 .wvp-actions .wvp-btn:hover{background:#8884}
@@ -522,6 +522,37 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
     if (transcripts.has(id)) return transcripts.get(id);
     const context = window.ytcfg?.data_?.INNERTUBE_CONTEXT;
     if (!context) throw Error();
+    // Use the same timestamped transcript panel as the desktop watch page.
+    let lines = [];
+    try {
+      if (!/^[\w-]{11}$/.test(id)) throw Error();
+      const params = btoa('\xaa\x09\x0f\x0a\x0b' + id + '\x18\x04');
+      const response = await fetch('/youtubei/v1/get_panel?prettyPrint=false', {
+        method:'POST', headers:{'content-type':'application/json'},
+        body:JSON.stringify({context, panelId:'PAmodern_transcript_view', params})
+      });
+      if (response.ok) {
+        const visit = obj => {
+          if (!obj || typeof obj !== 'object') return;
+          const item = obj.timelineItemViewModel;
+          if (item?.timestamp && Array.isArray(item.contentItems)) {
+            const time = item.timestamp.split(':').reduce((n,x)=>60*n+Number(x),0);
+            const text = item.contentItems.map(x=>x.transcriptSegmentViewModel?.simpleText).filter(Boolean).join(' ').trim();
+            if (text && Number.isFinite(time)) lines.push({time,text});
+            return;
+          }
+          Object.values(obj).forEach(visit);
+        };
+        visit(await response.json());
+      }
+    } catch { /* Older layouts may only expose player caption tracks. */ }
+    if (!lines.length) lines = await playerCaptions(id,context);
+    if (!lines.length) throw Error();
+    if (transcripts.size >= 12) transcripts.delete(transcripts.keys().next().value);
+    transcripts.set(id,lines);
+    return lines;
+  }
+  async function playerCaptions(id,context) {
     const response = await fetch('/youtubei/v1/player?prettyPrint=false',{
       method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({context,videoId:id})
     });
@@ -532,11 +563,7 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
     if (url.origin !== location.origin) throw Error();
     url.searchParams.set('fmt','json3');
     const data = await (await fetch(url)).json();
-    const lines = data.events.filter(e=>e.segs).map(e=>({time:e.tStartMs/1000,text:e.segs.map(s=>s.utf8).join('').trim()})).filter(e=>e.text);
-    if (!lines.length) throw Error();
-    if (transcripts.size >= 12) transcripts.delete(transcripts.keys().next().value);
-    transcripts.set(id,lines);
-    return lines;
+    return data.events.filter(e=>e.segs).map(e=>({time:e.tStartMs/1000,text:e.segs.map(s=>s.utf8).join('').trim()})).filter(e=>e.text);
   }
   async function matches(box,id,query) {
     const out = el('div','wvp-hits','Searching…');
