@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Whole video in one picture (search results)
 // @namespace    xgx-youtube
-// @version      2.0.0
+// @version      2.0.1
 // @description  Browse video frames across YouTube. Pin a strip, hover to preview, click to hold or double-click to play.
 // @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
 // @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
@@ -34,6 +34,12 @@
   css.textContent = `
 
 .wvp-dock{position:fixed;top:calc(var(--ytd-masthead-height,56px) + 6px);right:12px;z-index:2000;max-width:calc(100vw - 24px);direction:ltr;color:var(--yt-spec-text-primary,#222);font:500 13px Roboto,Arial,sans-serif}
+#yt-search-sort-bar > .wvp-dock{position:relative;inset:auto;z-index:auto;max-width:100%;color:inherit}
+#yt-search-sort-bar .wvp-bar{margin:0;padding:0;gap:6px;border:0;box-shadow:none;background:transparent}
+#yt-search-sort-bar .wvp-bar b{margin:0;min-width:44px}
+#yt-search-sort-bar .wvp-bar button.on{background:#3ea6ff;color:#0f0f0f}
+#yt-search-sort-bar .wvp-tray{position:absolute;top:100%;right:0;max-width:100%;box-sizing:border-box;z-index:1}
+#yt-search-sort-bar .wvp-tools button{padding:0}
 .wvp-bar,.wvp-tray{background:var(--yt-spec-base-background,#fff);border:1px solid #8885;border-radius:16px;box-shadow:0 3px 14px #0002;padding:5px}
 .wvp-bar{display:flex;align-items:center;gap:3px;flex-wrap:wrap;width:fit-content;margin-left:auto;max-width:100%;box-sizing:border-box}
 .wvp-bar b{margin:0 5px}
@@ -473,7 +479,10 @@
     return [id, {list:u.searchParams.get('list') || '', index:u.searchParams.get('index') || ''}];
   }
   function scan() {
-    if (!dock.isConnected) document.body.append(dock);
+    // The sort panel already handles sticky positioning for all its rows.
+    const panel = location.pathname === '/results' && document.getElementById('yt-search-sort-bar');
+    const host = panel || document.body;
+    if (dock.parentNode !== host) host.append(dock);
     for (const r of document.querySelectorAll(cards)) {
       if (r.parentElement?.closest(cards) && !r.dataset.wvpId) continue;
       const w = r.querySelector(':scope > .wvp-wrap');
@@ -490,7 +499,7 @@
   new MutationObserver(records => {
     if (records.some(m => !m.target.closest?.('.wvp-wrap,.wvp-dock,#wvp-pop') &&
       (m.type === 'attributes' || [...m.addedNodes, ...m.removedNodes].some(n =>
-        n.nodeType === 1 && (n.matches(cards + ',a[href]') || n.querySelector(cards + ',a[href]')))))) later();
+        n.nodeType === 1 && (n.matches(cards + ',a[href],#yt-search-sort-bar') || n.querySelector(cards + ',a[href],#yt-search-sort-bar')))))) later();
   }).observe(document.documentElement, {childList:true, subtree:true, attributes:true, attributeFilter:['href','data-wvp-id']});
   window.addEventListener('yt-navigate-start', () => { hidePop(true); tray.replaceChildren(); });
   document.addEventListener('keydown', e => {
