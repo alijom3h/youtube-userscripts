@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         YouTube - Whole video in one picture (search results)
 // @namespace    xgx-youtube
-// @version      2.0.1
-// @description  Browse video frames across YouTube. Pin a strip, hover to preview, click to hold or double-click to play.
+// @version      3.0.0
+// @description  Preview scenes, compare videos, search captions, hide unwanted content and find similar videos across YouTube.
 // @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
 // @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
 // @match        https://www.youtube.com/*
@@ -32,6 +32,32 @@
 
   const css = el('style');
   css.textContent = `
+[data-wvp-hidden],html.wvp-hide-shorts :is(ytd-reel-shelf-renderer,ytd-rich-shelf-renderer[is-shorts]){display:none!important}
+.wvp-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:6px 0;font:500 13px/18px Roboto,Arial,sans-serif;color:var(--yt-spec-text-primary,#222)}
+.wvp-actions .wvp-btn{font-size:12px;padding:5px 10px;background:#8882}
+.wvp-actions .wvp-btn:hover{background:#8884}
+.wvp-actions .wvp-btn.on{background:#3ea6ff;color:#111}
+.wvp-actions strong,.wvp-actions a{flex:1;min-width:120px}
+.wvp-actions strong{font-size:18px}
+.wvp-dialog{box-sizing:border-box;width:min(460px,94vw);max-width:96vw;max-height:88vh;overflow:auto;margin:auto;padding:20px;border:1px solid #8885;border-radius:18px;background:var(--yt-spec-base-background,#fff);color:var(--yt-spec-text-primary,#222);font:400 14px/1.5 Roboto,Arial,sans-serif}
+html[dark] .wvp-dialog{background:#191919;color:#eee}
+.wvp-dialog::backdrop{background:#0009}
+.wvp-dialog.wide{width:94vw}
+.wvp-dialog label{display:block;margin:14px 0}
+.wvp-dialog input:not([type=checkbox]){background:#8881;color:inherit;border:1px solid #8887;border-radius:9px;padding:10px;display:block;width:100%;min-width:180px;flex:1;box-sizing:border-box}
+.wvp-dialog input[type=checkbox]{accent-color:#3ea6ff;vertical-align:middle}
+.wvp-columns{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(260px,1fr);gap:14px;overflow-x:auto;margin-top:14px}
+.wvp-columns section{background:#8881;border-radius:12px;padding:10px;min-width:0}
+.wvp-dialog a{color:inherit;text-decoration:none}
+.wvp-dialog a:hover{text-decoration:underline}
+.wvp-dialog .wvp-g{max-height:52vh}
+.wvp-hits{max-height:18vh;overflow:auto;font-size:13px}
+.wvp-hits a{display:block;padding:6px;border-bottom:1px solid #8884}
+.wvp-note:empty{display:none}
+.wvp-dock{width:max-content;max-width:min(820px,calc(100vw - 24px))}
+#yt-search-sort-bar .wvp-dock{width:auto}
+
+
 
 .wvp-dock{position:fixed;top:calc(var(--ytd-masthead-height,56px) + 6px);right:12px;z-index:2000;max-width:calc(100vw - 24px);direction:ltr;color:var(--yt-spec-text-primary,#222);font:500 13px Roboto,Arial,sans-serif}
 #yt-search-sort-bar > .wvp-dock{position:relative;inset:auto;z-index:auto;max-width:100%;color:inherit}
@@ -260,6 +286,8 @@
   function showPop(c, w, pin) {
     if (pinned && !pin) return;                                    // a pinned picture stays until it is closed
     if (!pop) makePop();
+    const host = dialog.open ? dialog : document.body;
+    if (pop.parentNode !== host) host.append(pop);
     const same = popCell === c && pop.style.display === 'block';
     popCell = c;
     if (pin) { pinned = true; pop.classList.add('pin'); }
@@ -307,7 +335,279 @@
   }
 
   /* ---------- one strip under one result ---------- */
-  function cells(w, n, skeleton) {
+  // Compare small RGB tiles locally. Smart favors cuts within time windows.
+  // Unique compares each candidate against all previously retained pictures.
+  const analyses = new Map();
+  function distance(a, b) {
+    let sum = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      sum += Math.abs(a[i]-b[i]) + Math.abs(a[i+1]-b[i+1]) + Math.abs(a[i+2]-b[i+2]);
+    }
+    return sum / (a.length * .75);
+  }
+  async function analyze(M) {
+    const L = M.small, count = Math.min(400, L.count);
+    const canvas = el('canvas');
+    canvas.width = 12; canvas.height = 8;
+    const ctx = canvas.getContext('2d', {willReadFrequently:true});
+    const frames = [];
+    let img, previous;
+    for (let k = 0; k < count; k++) {
+      const idx = Math.round(k * (L.count-1) / Math.max(1,count-1));
+      const url = M.bg(L,idx).url;
+      if (url !== previous) {
+        img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.src = url;
+        await img.decode();
+        previous = url;
+      }
+      const tile = idx % (L.cols * L.rows);
+      ctx.drawImage(img, tile % L.cols * L.w, Math.floor(tile / L.cols) * L.h, L.w,L.h,0,0,12,8);
+      const pixels = ctx.getImageData(0,0,12,8).data;
+      const score = k ? distance(frames[k-1].pixels,pixels) : Infinity;
+      frames.push({idx,pixels,score});
+    }
+    return frames;
+  }
+  function choose(frames, n, mode) {
+    if (mode === 'unique') {
+      const kept = [];
+      for (const f of frames) {
+        if (kept.every(other => distance(other.pixels,f.pixels) >= 16)) kept.push(f);
+      }
+      if (kept.length <= n) return kept.map(f => f.idx);
+      return Array.from({length:n}, (_,k) => kept[Math.round(k*(kept.length-1)/(n-1))].idx);
+    }
+    const selected = [];
+    n = Math.min(n,frames.length);
+    for (let k=0; k<n; k++) {
+      const group = frames.slice(Math.floor(k*frames.length/n),Math.floor((k+1)*frames.length/n));
+      const best = group.reduce((a,b) => a.score >= b.score ? a : b);
+      if (!selected.length || distance(selected.at(-1).pixels,best.pixels) >= 9) selected.push(best);
+    }
+    return selected.map(f => f.idx);
+  }
+  async function paint(w,n) {
+    const token = w._paint = (w._paint || 0)+1;
+    const mode = S.mode;
+    w._status.textContent = '';
+    if (!mode) return cells(w,n);
+    w._status.textContent = 'Analyzing scenes…';
+    const key = w.dataset.v + ':' + w._M.bg(w._M.small,0).url;
+    if (!analyses.has(key)) {
+      if (analyses.size >= 36) analyses.delete(analyses.keys().next().value);
+      analyses.set(key,limit(() => analyze(w._M)));
+    }
+    const frames = await analyses.get(key);
+    if (!w.isConnected || w._suspended || token !== w._paint) return;
+    if (!frames) {
+      w._status.textContent = 'Scene analysis unavailable · Evenly spaced frames';
+      return cells(w,n);
+    }
+    const indices = choose(frames,n,mode);
+    cells(w,indices.length,false,indices);
+    w._status.textContent = indices.length + (mode === 'smart' ? ' scene picks' : ' distinct frames');
+  }
+
+  const selected = new Map();
+  const button = (label, action) => {
+    const b = el('button','wvp-btn',label);
+    b.type = 'button';
+    b.onclick = e => { e.preventDefault(); e.stopPropagation(); action(); };
+    return b;
+  };
+  function details(r,id) {
+    const title = r.querySelector('.xpl-t,#video-title,h3 a,h3, #video-title-link,a[href*="/shorts/"][title]');
+    const channel = r.querySelector('#channel-name a,a[href^="/@"],a[href^="/channel/"],.xpl-s');
+    return {id,title:title?.textContent.trim() || title?.title || r.querySelector('a[aria-label]')?.getAttribute('aria-label') || id,
+      channel:channel?.textContent.trim().split(' · ')[0] || ''};
+  }
+  function actions(r,w,id) {
+    const area = el('div','wvp-actions');
+    const add = button('Compare', () => {
+      if (selected.has(id)) selected.delete(id);
+      else if (selected.size === 3) return research('Remove a video to compare another one.');
+      else selected.set(id,details(r,id));
+      sync();
+    });
+    add.dataset.pick = id;
+    const similar = button('Similar ↗', () => {
+      const {title} = details(r,id);
+      const query = title.replace(/#[^\s]+/g,'').split(/\s+[|•]\s+/)[0].trim();
+      window.open('/results?search_query=' + encodeURIComponent(query || title),'_blank','noopener');
+    });
+    similar.title = 'Search YouTube using this video title';
+    area.append(add,similar,button('Hide', () => filters(details(r,id))));
+    w.append(area);
+    mark(add);
+  }
+  function mark(b) {
+    const yes = selected.has(b.dataset.pick);
+    b.textContent = yes ? '✓ Added' : 'Compare';
+    b.classList.toggle('on',yes);
+    b.setAttribute('aria-pressed',yes);
+  }
+  function sync() {
+    document.querySelectorAll('[data-pick]').forEach(mark);
+    researchBtn.textContent = 'Research' + (selected.size ? ' · ' + selected.size + '/3' : '');
+    filterBtn.classList.toggle('on',!!(S.shorts || S.watched || S.recs || S.words || S.channels || S.blocked?.length));
+  }
+  const dialog = el('dialog','wvp-dialog');
+  document.body.append(dialog);
+  dialog.addEventListener('keydown',e => e.stopPropagation());
+  dialog.onclose = () => { hidePop(true); if (pop) document.body.append(pop); dialog.replaceChildren(); };
+  function openPanel(title,wide) {
+    hidePop(true);
+    if (pop) document.body.append(pop);
+    dialog.replaceChildren();
+    dialog.classList.toggle('wide',wide);
+    const head = el('div','wvp-actions');
+    head.append(el('strong','',title),button('Close',()=>dialog.close()));
+    dialog.append(head);
+    if (!dialog.open) dialog.showModal();
+  }
+  const split = value => (value || '').toLowerCase().split(/[,،\n]/).map(s=>s.trim()).filter(Boolean);
+  function filters(video) {
+    openPanel('Hide unwanted content',false);
+    const draft = {...S,blocked:[...(S.blocked || [])]};
+    const apply = () => { Object.assign(S,draft); save(); sync(); scan(); dialog.close(); };
+    if (video) {
+      dialog.append(el('p','',video.title),button('Hide this video',()=>{
+        draft.blocked.push(video.id); apply();
+      }));
+      if (video.channel) dialog.append(button('Hide '+video.channel,()=>{
+        draft.channels = [draft.channels,video.channel].filter(Boolean).join(', '); apply();
+      }));
+    }
+    for (const [key,label] of [['shorts','Shorts'],['watched','Watched videos (90% or more)'],['recs','Watch page recommendations']]) {
+      const row = el('label'), box = el('input');
+      box.type = 'checkbox'; box.checked = !!draft[key];
+      box.onchange = () => draft[key] = box.checked;
+      row.append(box,' '+label); dialog.append(row);
+    }
+    for (const [key,label] of [['words','Title keywords'],['channels','Channel names']]) {
+      const row = el('label','',label), field = el('input');
+      field.type = 'text'; field.placeholder = 'Separate with commas'; field.value = draft[key] || '';
+      field.oninput = () => draft[key] = field.value.trim();
+      row.append(field); dialog.append(row);
+    }
+    const foot = el('div','wvp-actions');
+    const saveBtn = button('Apply filters',apply);
+    saveBtn.classList.add('on');
+    foot.append(saveBtn,button('Reset all',()=>{
+      Object.assign(draft,{shorts:false,watched:false,recs:false,words:'',channels:'',blocked:[]}); apply();
+    }));
+    if (draft.blocked.length) foot.append(button('Restore hidden videos ('+draft.blocked.length+')',()=>{
+      draft.blocked=[]; apply();
+    }));
+    dialog.append(foot);
+  }
+  function hidden(r,id) {
+    if (S.blocked?.includes(id)) return true;
+    if (S.shorts && (r.matches('ytd-reel-item-renderer,ytm-shorts-lockup-view-model') || r.querySelector('a[href*="/shorts/"]'))) return true;
+    if (S.recs && r.closest('#related,ytd-watch-next-secondary-results-renderer')) return true;
+    if (S.watched) {
+      const progress = r.querySelector('ytd-thumbnail-overlay-resume-playback-renderer #progress,[class*="ProgressBarHostWatchedProgressBarSegment"],.wp-fill');
+      if (parseFloat(progress?.style.width)>=90 || r.querySelector('.wp-label')?.textContent.includes('✓')) return true;
+    }
+    if (!S.words && !S.channels) return false;
+    const {title,channel} = details(r,id);
+    return split(S.words).some(s=>title.toLowerCase().includes(s)) || split(S.channels).includes(channel.toLowerCase());
+  }
+
+  // Captions are requested only after the user searches, never sent to another service.
+  const transcripts = new Map();
+  async function captions(id) {
+    if (transcripts.has(id)) return transcripts.get(id);
+    const context = window.ytcfg?.data_?.INNERTUBE_CONTEXT;
+    if (!context) throw Error();
+    const response = await fetch('/youtubei/v1/player?prettyPrint=false',{
+      method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({context,videoId:id})
+    });
+    const tracks = (await response.json()).captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    const track = tracks.find(t=>t.languageCode === document.documentElement.lang) || tracks[0];
+    if (!track) throw Error();
+    const url = new URL(track.baseUrl,location.origin);
+    if (url.origin !== location.origin) throw Error();
+    url.searchParams.set('fmt','json3');
+    const data = await (await fetch(url)).json();
+    const lines = data.events.filter(e=>e.segs).map(e=>({time:e.tStartMs/1000,text:e.segs.map(s=>s.utf8).join('').trim()})).filter(e=>e.text);
+    if (!lines.length) throw Error();
+    if (transcripts.size >= 12) transcripts.delete(transcripts.keys().next().value);
+    transcripts.set(id,lines);
+    return lines;
+  }
+  async function matches(box,id,query) {
+    const out = el('div','wvp-hits','Searching…');
+    box.replaceChildren(out);
+    try {
+      const lines = await captions(id);
+      out.textContent = '';
+      for (let i=0; i<lines.length; i++) {
+        const line = {...lines[i]};
+        // A spoken phrase can span multiple adjacent caption cues.
+        const first = line.text.length;
+        for (let j=i+1; j<lines.length && j<i+5 && line.text.length < first+query.length; j++) {
+          if (lines[j].time - lines[j-1].time > 8 || line.text.toLowerCase().includes(query)) break;
+          line.text += ' ' + lines[j].text;
+        }
+        const start = line.text.toLowerCase().indexOf(query);
+        if (start < 0 || start >= first) continue;
+        const link = el('a','',fmt(line.time)+' · '+line.text);
+        link.href = '/watch?v='+id+'&t='+Math.floor(line.time)+'s';
+        link.target = '_blank'; link.rel = 'noopener';
+        out.append(link);
+      }
+      if (!out.childElementCount) out.textContent = 'No matches';
+    } catch { out.textContent = 'Captions unavailable'; }
+  }
+  function research(message) {
+    openPanel('Visual Research Mode',true);
+    if (message) dialog.append(el('p','',message));
+    if (!selected.size) {
+      dialog.append(el('p','','Choose Compare under up to three videos, then open Research here.'));
+      return;
+    }
+    const controls = el('div','wvp-actions');
+    const input = el('input');
+    input.type = 'search'; input.placeholder = 'Search captions across these videos';
+    input.setAttribute('aria-label',input.placeholder);
+    const search = () => {
+      const q = input.value.trim().toLowerCase();
+      for (const box of dialog.querySelectorAll('[data-hits]')) {
+        if (q) matches(box,box.dataset.hits,q);
+        else box.replaceChildren();
+      }
+    };
+    input.onkeydown = e => { if (e.key === 'Enter') search(); };
+    controls.append(input,button('Search',search),button('Clear selection',()=>{
+      selected.clear(); sync(); dialog.close();
+    }));
+    const options = el('div','wvp-actions');
+    for (const b of bar.querySelectorAll('[data-n],[data-mode-wvp]')) {
+      const copy = button(b.textContent,()=>{ b.click(); update(); });
+      copy._source = b;
+      options.append(copy);
+    }
+    function update() {
+      for (const b of options.children) b.classList.toggle('on',b._source.classList.contains('on'));
+    }
+    update();
+    const grid = el('div','wvp-columns');
+    dialog.append(options,controls,grid);
+    for (const v of selected.values()) {
+      const col = el('section'), title = el('a','',v.title);
+      title.href = '/watch?v='+v.id; title.target='_blank'; title.rel='noopener';
+      const hits = el('div'); hits.dataset.hits = v.id;
+      const head = el('div','wvp-actions');
+      head.append(title,button('Remove',()=>{selected.delete(v.id); sync(); research();}));
+      col.append(head,el('small','',v.channel + ' '),el('small','wvp-duration'),hits); grid.append(col);
+      build(col,v.id,{},true,true);
+    }
+  }
+
+  function cells(w, n, skeleton, indices) {
     const g = w._g, M = w._M;
     g.textContent = '';
     if (M) n = Math.min(n, M.small.count);
@@ -319,7 +619,7 @@
       const c = el('a', 'wvp-c');
       c.style.aspectRatio = M ? M.small.w + ' / ' + M.small.h : '16 / 9';
       if (!skeleton && M) {
-        const idx = Math.min(M.small.count - 1, Math.floor((k + 0.5) / n * M.small.count)), t = M.time(idx), b = M.bg(M.small, idx);
+        const idx = indices?.[k] ?? Math.min(M.small.count - 1, Math.floor((k + 0.5) / n * M.small.count)), t = M.time(idx), b = M.bg(M.small, idx);
         c._idx = idx; c._t = t;
         c.href = watchUrl(w, t);
         c.style.backgroundImage = 'url("' + b.url + '")'; c.style.backgroundSize = b.size; c.style.backgroundPosition = b.pos;
@@ -329,9 +629,9 @@
     }
   }
 
-  function note(w, text) { w.textContent = ''; w.append(el('div', 'wvp-note', text)); w.style.margin = '2px 0 12px'; }
+  function note(w, text) { w._g.parentNode.remove(); w._status.textContent = text; w.style.margin = '2px 0 12px'; }
 
-  function build(r, id, params, fixed = false) {
+  function build(r, id, params, fixed = false, comparing = false) {
     const w = el('div', 'wvp-wrap'); w.dataset.v = id;
     Object.assign(w.dataset, params);
     w.addEventListener('click', e => e.stopPropagation());
@@ -351,8 +651,12 @@
         refresh(copy);
       }
     };
-    tools.append(pin, more);
+    if (!comparing) tools.append(pin);
+    tools.append(more);
     row.append(g, tools); w.append(row); w._g = g; w._more = more; w._open = false;
+    w._status = el('div','wvp-note');
+    w.append(w._status);
+    if (!fixed) actions(r,w,id);
     cells(w, 4, true);
     const cell = e => { const c = e.target.closest('.wvp-c'); return c && w._M && c._idx != null ? c : null; };
     g.addEventListener('scroll', () => hidePop());
@@ -383,7 +687,7 @@
     more.textContent = w._open ? '−' : '+';
     more.title = w._open ? 'Restore selected count' : 'Show ' + available + ' frames';
     more.setAttribute('aria-label', more.title);
-    cells(w, w._open ? available : S.frames);
+    paint(w, w._open ? available : S.frames);
   }
 
   async function fillStrip(w, fresh) {
@@ -399,6 +703,8 @@
     }
     if (!w.isConnected || w.dataset.v !== id) return;
     w._M = M;
+    const duration = w.parentElement?.querySelector(':scope > .wvp-duration');
+    if (duration && M.dur) duration.textContent = fmt(M.dur);
     w._g.title = 'Hover to preview · Click to hold · Double-click to play';
     refresh(w);
   }
@@ -442,7 +748,19 @@
     };
     bar.append(b);
   }
-  bar.append(fold);
+  for (const [mode,label] of [['smart','Smart'],['unique','Unique only']]) {
+    const b = button(label,()=>{
+      S.mode = S.mode === mode ? '' : mode;
+      bar.querySelector('[data-n="' + S.frames + '"]').click();
+    });
+    b.dataset.modeWvp = mode;
+    b.title = mode === 'smart' ? 'Favor scene changes across the video. Click again for regular spacing.' : 'Skip similar pictures across the video. Click again for regular spacing.';
+    bar.append(b);
+  }
+  const researchBtn = button('Research',()=>research());
+  const filterBtn = button('Filters',()=>filters());
+  bar.append(researchBtn,filterBtn,fold);
+  sync();
   function draw() {
     toggle.textContent = S.on ? 'On' : 'Off';
     toggle.title = 'Toggle video frames';
@@ -453,6 +771,13 @@
       b.classList.toggle('on', +b.dataset.n === S.frames);
       b.setAttribute('aria-pressed', +b.dataset.n === S.frames);
     }
+    for (const b of bar.querySelectorAll('[data-mode-wvp]')) {
+      b.hidden = !S.on || S.fold;
+      b.classList.toggle('on',S.mode === b.dataset.modeWvp);
+      b.setAttribute('aria-pressed',S.mode === b.dataset.modeWvp);
+    }
+    researchBtn.hidden = !S.on || S.fold;
+    filterBtn.hidden = S.on && S.fold;
     fold.hidden = !S.on;
     fold.textContent = S.fold ? S.frames + ' ▾' : '▴';
     fold.title = S.fold ? 'Show frame counts' : 'Minimize controls';
@@ -483,10 +808,14 @@
     const panel = location.pathname === '/results' && document.getElementById('yt-search-sort-bar');
     const host = panel || document.body;
     if (dock.parentNode !== host) host.append(dock);
+    document.documentElement.classList.toggle('wvp-hide-shorts',!!S.shorts);
     for (const r of document.querySelectorAll(cards)) {
       if (r.parentElement?.closest(cards) && !r.dataset.wvpId) continue;
       const w = r.querySelector(':scope > .wvp-wrap');
-      const [id, params] = S.on ? identify(r) : [];
+      const [video, params] = identify(r);
+      const hide = !!hidden(r,video);
+      r.toggleAttribute('data-wvp-hidden',hide);
+      const id = S.on && !hide && video;
       if (w && id && w.dataset.v === id && w.dataset.list === params.list && w.dataset.index === params.index) continue;
       if (w) { io.unobserve(w); w.remove(); }
       if (id && /^[\w-]{11}$/.test(id)) build(r, id, params);
@@ -497,11 +826,13 @@
     if (!timer) timer = setTimeout(() => { timer = null; scan(); }, 180);
   }
   new MutationObserver(records => {
+    if (S.watched && records.some(m => m.target.closest?.('.wp-label,ytd-thumbnail-overlay-resume-playback-renderer') ||
+      [...m.addedNodes].some(n => n.nodeType === 1 && (n.matches('.wp-fill,.wp-label') || n.querySelector('.wp-fill,.wp-label'))))) later();
     if (records.some(m => !m.target.closest?.('.wvp-wrap,.wvp-dock,#wvp-pop') &&
       (m.type === 'attributes' || [...m.addedNodes, ...m.removedNodes].some(n =>
         n.nodeType === 1 && (n.matches(cards + ',a[href],#yt-search-sort-bar') || n.querySelector(cards + ',a[href],#yt-search-sort-bar')))))) later();
   }).observe(document.documentElement, {childList:true, subtree:true, attributes:true, attributeFilter:['href','data-wvp-id']});
-  window.addEventListener('yt-navigate-start', () => { hidePop(true); tray.replaceChildren(); });
+  window.addEventListener('yt-navigate-start', () => { if (dialog.open) dialog.close(); hidePop(true); tray.replaceChildren(); });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (pinned) { e.stopPropagation(); unpin(); }
