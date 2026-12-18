@@ -1,8 +1,10 @@
 // ==UserScript==
 // @name         YouTube - Whole video in one picture (search results)
 // @namespace    xgx-youtube
-// @version      1.2.0
-// @description  Shows a strip of frames from start to end under every search result. Hover a frame to see it in full quality on the left half of the screen, click it to keep the picture open, double-click it to open the video at that moment. Also works inside playlists opened with "Expand playlists in search results".
+// @version      2.0.0
+// @description  Browse video frames across YouTube. Pin a strip, hover to preview, click to hold or double-click to play.
+// @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
+// @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
 // @match        https://www.youtube.com/*
 // @grant        none
 // @run-at       document-idle
@@ -17,9 +19,10 @@
   const KEY = 'wvpSettings';
   const S = { on: true, frames: 10 };
   try { Object.assign(S, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) {}
-  if (![10, 20, 30].includes(S.frames)) S.frames = 10;
+  const counts = [10, 20, 30, 50, 100, 200];
+  if (!counts.includes(S.frames)) S.frames = 10;
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
-  const FULL = 50;          // frames shown when one strip is expanded
+  const FULL = 200;          // frames shown when one strip is expanded
   const PER_ROW = 10;
 
   /* ---------- small helpers ---------- */
@@ -29,9 +32,22 @@
 
   const css = el('style');
   css.textContent = `
-.wvp-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 14px;padding:8px 12px;border-radius:12px;background:rgba(128,128,128,.15);color:var(--yt-spec-text-primary,#f1f1f1);font:500 13px Roboto,Arial,sans-serif;direction:ltr}
-.wvp-bar b{font-weight:700;margin-right:4px}
-.wvp-bar i{font-style:normal;opacity:.65;margin-left:6px}
+
+.wvp-dock{position:fixed;top:calc(var(--ytd-masthead-height,56px) + 6px);right:12px;z-index:2000;max-width:calc(100vw - 24px);direction:ltr;color:var(--yt-spec-text-primary,#222);font:500 13px Roboto,Arial,sans-serif}
+.wvp-bar,.wvp-tray{background:var(--yt-spec-base-background,#fff);border:1px solid #8885;border-radius:16px;box-shadow:0 3px 14px #0002;padding:5px}
+.wvp-bar{display:flex;align-items:center;gap:3px;flex-wrap:wrap;width:fit-content;margin-left:auto;max-width:100%;box-sizing:border-box}
+.wvp-bar b{margin:0 5px}
+.wvp-tray{margin-top:5px;width:min(760px,calc(100vw - 46px));padding:8px}
+.wvp-tray:empty,.wvp-dock [hidden],:fullscreen .wvp-dock{display:none!important}
+.wvp-tray .wvp-wrap{margin:0}
+.wvp-tools{display:flex;flex-direction:column;gap:4px}
+.wvp-tools button{flex:1;min-height:26px;font-size:12px;padding:0}
+.wvp-g{grid-template-columns:repeat(auto-fit,minmax(min(100%,74px),1fr));align-content:start;max-height:min(32vh,280px);overflow-y:auto!important;scrollbar-width:thin}
+.wvp-tray .wvp-g{max-height:38vh}
+.wvp-c:focus-visible{outline:2px solid #3ea6ff;outline-offset:-2px}
+:where(ytd-playlist-video-renderer,ytd-compact-video-renderer,ytd-playlist-panel-video-renderer,ytd-grid-video-renderer,yt-lockup-view-model,ytd-rich-item-renderer):has(> .wvp-wrap){flex-wrap:wrap!important;height:auto!important}
+.wvp-wrap{flex:0 0 100%;min-width:0;grid-column:1/-1}
+@media(max-width:520px){.wvp-bar .wvp-btn{padding:6px}.wvp-bar b{display:none}}
 .wvp-btn{cursor:pointer;border:0;border-radius:16px;padding:5px 12px;font:500 12px Roboto,Arial,sans-serif;background:rgba(128,128,128,.25);color:inherit}
 .wvp-btn:hover{background:rgba(128,128,128,.4)}
 .wvp-btn.on{background:#3ea6ff;color:#0f0f0f}
@@ -78,6 +94,7 @@
     });
     if (!r.ok) return null;
     const j = await r.json();
+    if (j.playabilityStatus?.status === 'LOGIN_REQUIRED') return { login: true };
     const sb = j.storyboards || {}, vd = j.videoDetails || {};
     if (sb.playerStoryboardSpecRenderer && sb.playerStoryboardSpecRenderer.spec) return { spec: sb.playerStoryboardSpecRenderer.spec, dur: +vd.lengthSeconds || 0 };
     if (sb.playerLiveStoryboardSpecRenderer || vd.isLive) return { live: true };
@@ -87,11 +104,12 @@
   let calls = 0;
   async function fetchInfo(id) {
     if (++calls % 12 === 0) pref = 0;   // now and then go back to the fastest way
+    let login = false;
     for (let k = 0; k < METHODS.length; k++) {
       const i = (pref + k) % METHODS.length;
-      try { const r = await tryMethod(id, METHODS[i]); if (r) { if (r.spec) pref = i; return r; } } catch (e) {}
+      try { const r = await tryMethod(id, METHODS[i]); if (r?.login) { login = true; continue; } if (r) { if (r.spec) pref = i; return r; } } catch (e) {}
     }
-    return null;
+    return login ? {login:true} : null;
   }
 
   // at most 4 requests at a time; the result seen most recently goes first
@@ -158,7 +176,7 @@
   // a hover is sent once to a thumbnail that is off screen (so no preview flashes on the page).
   const okPlayer = p => p && typeof p.loadVideoByPlayerVars === 'function' ? p : null;
   function starterThumb() {
-    const all = [...document.querySelectorAll('ytd-search ytd-video-renderer ytd-thumbnail')].filter(th => !th.matches(':hover'));
+    const all = [...document.querySelectorAll('ytd-video-renderer ytd-thumbnail, ytd-rich-item-renderer ytd-thumbnail')].filter(th => !th.matches(':hover'));
     const off = all.find(th => { const r = th.getBoundingClientRect(); return r.height > 0 && (r.bottom < 0 || r.top > window.innerHeight); });
     return off || all[0] || null;
   }
@@ -240,10 +258,10 @@
     popCell = c;
     if (pin) { pinned = true; pop.classList.add('pin'); }
     if (same) return;                                              // already showing (or loading) this frame
-    const M = w._M, a = M.small.w / M.small.h, vw = window.innerWidth, vh = window.innerHeight, top = 60;
+    const M = w._M, a = M.small.w / M.small.h, vw = window.innerWidth, vh = window.innerHeight, top = 110;
     let pw = vw / 2, ph = pw / a;
     if (ph > vh - top - 8) { ph = vh - top - 8; pw = ph * a; }
-    const r = w._g.getBoundingClientRect(), above = r.top - top - 10, below = vh - r.bottom - 18;
+    const r = c.getBoundingClientRect(), above = r.top - top - 10, below = vh - r.bottom - 18;
     const side = above >= ph ? 'a' : below >= ph ? 'b' : above >= below ? 'a' : 'b';
     const room = side === 'a' ? above : below;
     const fit = pin ? Math.max(Math.min(ph, room), Math.min(ph, 160)) : Math.max(Math.min(ph, room), ph * 0.6);
@@ -267,10 +285,11 @@
   const unpin = () => hidePop(true);
 
   /* ---------- opening the video at the clicked moment ---------- */
-  const watchUrl = (w, t) => { const sec = Math.floor(t); return '/watch?v=' + w.dataset.v + (w.dataset.list ? '&list=' + w.dataset.list + '&index=' + w.dataset.index : '') + (sec > 0 ? '&t=' + sec + 's' : ''); };
+  const watchUrl = (w, t) => { const sec = Math.floor(t); return '/watch?v=' + w.dataset.v + (w.dataset.list ? '&list=' + w.dataset.list + (w.dataset.index ? '&index=' + w.dataset.index : '') : '') + (sec > 0 ? '&t=' + sec + 's' : ''); };
   function go(ev, w, t) {
     if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;   // new tab etc: leave it to the browser
     ev.preventDefault(); ev.stopPropagation(); hidePop(true);
+    const before = location.href;
     const id = w.dataset.v, sec = Math.floor(t), url = watchUrl(w, t);
     try {
       const we = { videoId: id, startTimeSeconds: sec };
@@ -278,7 +297,7 @@
       const ep = { commandMetadata: { webCommandMetadata: { url, webPageType: 'WEB_PAGE_TYPE_WATCH', rootVe: 3832 } }, watchEndpoint: we };
       document.querySelector('ytd-app').dispatchEvent(new CustomEvent('yt-navigate', { detail: { endpoint: ep }, bubbles: true, composed: true }));
     } catch (e) {}
-    setTimeout(() => { if (location.pathname === '/results') location.href = url; }, 800);
+    setTimeout(() => { if (location.href === before) location.href = url; }, 800);
   }
 
   /* ---------- one strip under one result ---------- */
@@ -287,7 +306,8 @@
     g.textContent = '';
     if (M) n = Math.min(n, M.small.count);
     const cols = Math.min(n, PER_ROW), a = M ? M.small.w / M.small.h : 16 / 9;
-    g.style.gridTemplateColumns = 'repeat(' + cols + ',1fr)';
+    g.style.gridTemplateColumns = 'repeat(auto-fit,minmax(min(100%,max(72px,calc((100% - 18px)/10))),1fr))';
+    g.scrollTop = 0;
     g.style.maxWidth = a < 1 ? Math.round(cols * 110 * a + (cols - 1) * 2) + 'px' : '';
     for (let k = 0; k < n; k++) {
       const c = el('a', 'wvp-c');
@@ -305,14 +325,32 @@
 
   function note(w, text) { w.textContent = ''; w.append(el('div', 'wvp-note', text)); w.style.margin = '2px 0 12px'; }
 
-  function build(r, id) {
+  function build(r, id, params, fixed = false) {
     const w = el('div', 'wvp-wrap'); w.dataset.v = id;
-    if (r.dataset.wvpList) { w.dataset.list = r.dataset.wvpList; w.dataset.index = r.dataset.wvpIndex || '1'; }
+    Object.assign(w.dataset, params);
+    w.addEventListener('click', e => e.stopPropagation());
+    w.addEventListener('pointerdown', e => e.stopPropagation());
     const row = el('div', 'wvp'), g = el('div', 'wvp-g'), more = el('button', 'wvp-more', '+');
-    more.title = 'Show the full picture (' + FULL + ' frames)'; more.style.visibility = 'hidden';
-    row.append(g, more); w.append(row); w._g = g; w._more = more; w._open = false;
-    cells(w, S.frames, true);
+    more.hidden = true;
+    const tools = el('div', 'wvp-tools');
+    const pin = el('button', 'wvp-more', fixed ? '×' : 'Pin');
+    pin.title = fixed ? 'Unpin frames' : 'Keep these frames at the top while scrolling';
+    pin.setAttribute('aria-label', pin.title);
+    pin.onclick = e => {
+      e.preventDefault(); hidePop(true);
+      tray.replaceChildren();
+      if (!fixed) {
+        const copy = build(tray, id, params, true);
+        copy._open = w._open;
+        refresh(copy);
+      }
+    };
+    tools.append(pin, more);
+    row.append(g, tools); w.append(row); w._g = g; w._more = more; w._open = false;
+    cells(w, 4, true);
     const cell = e => { const c = e.target.closest('.wvp-c'); return c && w._M && c._idx != null ? c : null; };
+    g.addEventListener('scroll', () => hidePop());
+    g.addEventListener('keydown', e => { const c = cell(e); if (c && e.key === 'Enter') go(e, w, c._t); });
     g.addEventListener('mouseover', e => { const c = cell(e); if (c) showPop(c, w); });
     g.addEventListener('mouseleave', () => hidePop());
     g.addEventListener('click', e => {
@@ -323,18 +361,29 @@
     g.addEventListener('dblclick', e => { const c = cell(e); if (c) go(e, w, c._t); else e.preventDefault(); });
     more.addEventListener('click', e => {
       e.preventDefault(); e.stopPropagation(); if (!w._M) return;
-      w._open = !w._open; more.textContent = w._open ? '−' : '+';
-      more.title = w._open ? 'Back to the short strip' : 'Show the full picture (' + FULL + ' frames)';
-      cells(w, w._open ? FULL : S.frames);
+      w._open = !w._open;
+      refresh(w);
     });
     r.append(w);
     io.observe(w);
     return w;
   }
 
+  function refresh(w) {
+    if (!w._M || w._suspended) return;
+    const available = Math.min(FULL, w._M.small.count);
+    const more = w._more;
+    more.hidden = available <= S.frames;
+    more.textContent = w._open ? '−' : '+';
+    more.title = w._open ? 'Restore selected count' : 'Show ' + available + ' frames';
+    more.setAttribute('aria-label', more.title);
+    cells(w, w._open ? available : S.frames);
+  }
+
   async function fillStrip(w, fresh) {
     const id = w.dataset.v, info = await getInfo(id, fresh);
     if (!w.isConnected || w.dataset.v !== id) return;
+    if (info?.login) return note(w, 'YouTube requires sign-in for this preview');
     if (!info || !info.spec) return note(w, info && info.live ? '🎞 Live video — frame pictures appear after the stream ends' : '🎞 No frame pictures available for this video');
     const M = model(info);
     if (!M) return note(w, '🎞 No frame pictures available for this video');
@@ -344,71 +393,112 @@
     }
     if (!w.isConnected || w.dataset.v !== id) return;
     w._M = M;
-    if (M.small.count > S.frames) w._more.style.visibility = 'visible';
-    cells(w, S.frames);
+    w._g.title = 'Hover to preview · Click to hold · Double-click to play';
+    refresh(w);
   }
 
-  const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { io.unobserve(e.target); fillStrip(e.target); } }, { rootMargin: '600px 0px' });
+  // Keep the measured height when recycling a long grid outside the viewport.
+  const io = new IntersectionObserver(entries => {
+    for (const {target:w, isIntersecting} of entries) {
+      if (!w.isConnected) continue;
+      if (isIntersecting) {
+        if (w._suspended) {
+          w._suspended = false;
+          w.style.height = '';
+          refresh(w);
+        } else if (!w._loading) {
+          w._loading = true;
+          fillStrip(w);
+        }
+      } else if (w._M && !w._suspended && w._g.childElementCount > 30 && w.offsetHeight) {
+        w.style.height = w.offsetHeight + 'px';
+        w._suspended = true;
+        w._g.replaceChildren();
+      }
+    }
+  }, { rootMargin: '350px 0px' });
 
-  /* ---------- the small control bar above the results ---------- */
-  let barEl;
-  function bar() {
-    const host = document.querySelector('ytd-search ytd-section-list-renderer');
-    if (!host) return;
-    if (barEl && barEl.isConnected && barEl.parentNode === host) return;
-    if (barEl) barEl.remove();
-    barEl = el('div', 'wvp-bar');
-    const onBtn = el('button', 'wvp-btn');
-    const draw = () => {
-      onBtn.textContent = S.on ? 'On' : 'Off'; onBtn.classList.toggle('on', S.on);
-      barEl.querySelectorAll('[data-n]').forEach(b => { b.classList.toggle('on', S.on && +b.dataset.n === S.frames); b.style.display = S.on ? '' : 'none'; });
-      hint.style.display = S.on ? '' : 'none';
+  const dock = el('div', 'wvp-dock'), bar = el('div', 'wvp-bar'), tray = el('div', 'wvp-tray');
+  const toggle = el('button', 'wvp-btn'), fold = el('button', 'wvp-btn');
+  dock.append(bar, tray);
+  document.body.append(dock);
+  bar.append(el('b', '', 'Frames'), toggle);
+  for (const n of counts) {
+    const b = el('button', 'wvp-btn', String(n));
+    b.dataset.n = n;
+    b.title = 'Up to ' + n + ' frames per video';
+    b.setAttribute('aria-label', b.title);
+    b.onclick = () => {
+      S.frames = n;
+      hidePop(true);
+      draw();
+      document.querySelectorAll('.wvp-wrap').forEach(w => { w._open = false; refresh(w); });
     };
-    onBtn.addEventListener('click', () => { S.on = !S.on; save(); draw(); rebuild(); });
-    barEl.append(el('b', '', '🎞 Whole video in one picture'), onBtn);
-    for (const n of [10, 20, 30]) {
-      const b = el('button', 'wvp-btn', n + ' frames'); b.dataset.n = n;
-      b.addEventListener('click', () => { S.frames = n; save(); draw(); rebuild(); });
-      barEl.append(b);
+    bar.append(b);
+  }
+  bar.append(fold);
+  function draw() {
+    toggle.textContent = S.on ? 'On' : 'Off';
+    toggle.title = 'Toggle video frames';
+    toggle.classList.toggle('on', S.on);
+    toggle.setAttribute('aria-pressed', S.on);
+    for (const b of bar.querySelectorAll('[data-n]')) {
+      b.hidden = !S.on || S.fold;
+      b.classList.toggle('on', +b.dataset.n === S.frames);
+      b.setAttribute('aria-pressed', +b.dataset.n === S.frames);
     }
-    const hint = el('i', '', 'hover = full quality frame · click = keep picture open · double-click = open at that moment · + = full picture');
-    barEl.append(hint);
-    host.insertBefore(barEl, host.querySelector(':scope > #contents') || host.firstChild);
-    draw();
+    fold.hidden = !S.on;
+    fold.textContent = S.fold ? S.frames + ' ▾' : '▴';
+    fold.title = S.fold ? 'Show frame counts' : 'Minimize controls';
+    save();
   }
+  fold.onclick = () => { S.fold = !S.fold; draw(); };
+  toggle.onclick = () => { S.on = !S.on; hidePop(true); tray.replaceChildren(); draw(); scan(); };
+  draw();
 
-  /* ---------- finding the results ---------- */
-  function idOf(r) {
-    if (r.dataset.wvpId) return /^[\w-]{11}$/.test(r.dataset.wvpId) ? r.dataset.wvpId : null;
-    const a = r.querySelector('a#thumbnail[href], a#video-title[href]');
-    if (!a) return null;
-    try {
-      const u = new URL(a.href, location.origin);
-      if (u.pathname === '/watch') return u.searchParams.get('v');
-      const m = u.pathname.match(/^\/shorts\/([\w-]{11})/);
-      return m ? m[1] : null;
-    } catch (e) { return null; }
+  const cards = [
+    '[data-wvp-id]', 'ytd-video-renderer', 'ytd-grid-video-renderer',
+    'ytd-compact-video-renderer', 'ytd-playlist-video-renderer',
+    'ytd-playlist-panel-video-renderer', 'ytd-rich-item-renderer',
+    'yt-lockup-view-model', 'ytd-reel-item-renderer', 'ytm-shorts-lockup-view-model',
+    'ytd-video-with-context-renderer', 'ytd-channel-video-player-renderer'
+  ].join(',');
+  function identify(r) {
+    if (r.dataset.wvpId) return [r.dataset.wvpId, {list:r.dataset.wvpList || '', index:r.dataset.wvpIndex || '1'}];
+    if (r.querySelector('a[href*="/playlist?list="]') && r.matches('yt-lockup-view-model,ytd-rich-item-renderer')) return [];
+    const a = r.querySelector('a[href*="/watch?"],a[href*="/shorts/"],a[href*="/live/"]');
+    if (!a || a.closest('.wvp-wrap,.xpl-box')) return [];
+    const u = new URL(a.href, location.origin);
+    const id = u.searchParams.get('v') || u.pathname.split('/')[2];
+    return [id, {list:u.searchParams.get('list') || '', index:u.searchParams.get('index') || ''}];
   }
-
   function scan() {
-    if (location.pathname !== '/results') { hidePop(true); return; }
-    bar();
-    for (const r of document.querySelectorAll('ytd-search ytd-video-renderer, ytd-search [data-wvp-id]')) {
-      const id = idOf(r), w = r.querySelector(':scope > .wvp-wrap');
-      if (!S.on || !id) { if (w) w.remove(); continue; }
-      if (w && w.dataset.v === id) continue;
-      if (w) w.remove();
-      build(r, id);
+    if (!dock.isConnected) document.body.append(dock);
+    for (const r of document.querySelectorAll(cards)) {
+      if (r.parentElement?.closest(cards) && !r.dataset.wvpId) continue;
+      const w = r.querySelector(':scope > .wvp-wrap');
+      const [id, params] = S.on ? identify(r) : [];
+      if (w && id && w.dataset.v === id && w.dataset.list === params.list && w.dataset.index === params.index) continue;
+      if (w) { io.unobserve(w); w.remove(); }
+      if (id && /^[\w-]{11}$/.test(id)) build(r, id, params);
     }
   }
-  function rebuild() { hidePop(true); document.querySelectorAll('.wvp-wrap').forEach(w => w.remove()); scan(); }
-
   let timer;
-  const later = () => { clearTimeout(timer); timer = setTimeout(scan, 250); };
-  new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true });
-  window.addEventListener('yt-navigate-start', () => hidePop(true));
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && pinned) { e.stopPropagation(); unpin(); } }, true);
-  window.addEventListener('yt-navigate-finish', () => { scan(); later(); });
+  function later() {
+    if (!timer) timer = setTimeout(() => { timer = null; scan(); }, 180);
+  }
+  new MutationObserver(records => {
+    if (records.some(m => !m.target.closest?.('.wvp-wrap,.wvp-dock,#wvp-pop') &&
+      (m.type === 'attributes' || [...m.addedNodes, ...m.removedNodes].some(n =>
+        n.nodeType === 1 && (n.matches(cards + ',a[href]') || n.querySelector(cards + ',a[href]')))))) later();
+  }).observe(document.documentElement, {childList:true, subtree:true, attributes:true, attributeFilter:['href','data-wvp-id']});
+  window.addEventListener('yt-navigate-start', () => { hidePop(true); tray.replaceChildren(); });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (pinned) { e.stopPropagation(); unpin(); }
+    else tray.replaceChildren();
+  }, true);
+  window.addEventListener('yt-navigate-finish', later);
   window.addEventListener('yt-page-data-updated', later);
   window.addEventListener('scroll', () => hidePop(), { passive: true });
   scan();

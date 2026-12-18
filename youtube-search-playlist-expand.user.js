@@ -1,8 +1,10 @@
 // ==UserScript==
 // @name         YouTube - Expand playlists in search results
 // @namespace    xgx-youtube
-// @version      1.0.0
-// @description  Adds a + / − button beside every playlist, course and mix in search results to show or hide its videos right there. Works with "Whole video in one picture".
+// @version      1.1.0
+// @description  Expand playlists in search results, channels and other YouTube feeds.
+// @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-search-playlist-expand.user.js
+// @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-search-playlist-expand.user.js
 // @match        https://www.youtube.com/*
 // @grant        none
 // @run-at       document-idle
@@ -29,7 +31,7 @@
 .xpl-tg:hover{filter:brightness(1.15)}
 .xpl-tg.open{background:rgba(128,128,128,.35);color:var(--yt-spec-text-primary,#f1f1f1)}
 .xpl-tg.busy{opacity:.6;cursor:progress}
-.xpl-box{display:block;margin:-4px 0 22px;padding:10px 0 6px 14px;border-left:3px solid #3ea6ff;color:var(--yt-spec-text-primary,#f1f1f1);font-family:Roboto,Arial,sans-serif}
+.xpl-box{display:block;box-sizing:border-box;width:100%;min-width:0;grid-column:1/-1;flex:0 0 100%;margin:-4px 0 22px;padding:10px 0 6px 14px;border-left:3px solid #3ea6ff;color:var(--yt-spec-text-primary,#f1f1f1);font-family:Roboto,Arial,sans-serif}
 .xpl-head,.xpl-foot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--yt-spec-text-secondary,#aaa);margin:0 0 10px}
 .xpl-foot{margin:4px 0 2px}
 .xpl-btn{cursor:pointer;border:0;border-radius:16px;padding:6px 14px;font:500 13px Roboto,Arial,sans-serif;background:rgba(128,128,128,.25);color:var(--yt-spec-text-primary,#f1f1f1)}
@@ -114,12 +116,13 @@
   function openVideo(ev, id, list, n) {
     if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;   // new tab etc: leave it to the browser
     ev.preventDefault(); ev.stopPropagation();
+    const before = location.href;
     const url = '/watch?v=' + id + '&list=' + list + '&index=' + n;
     try {
       const ep = { commandMetadata: { webCommandMetadata: { url, webPageType: 'WEB_PAGE_TYPE_WATCH', rootVe: 3832 } }, watchEndpoint: { videoId: id, playlistId: list, index: n - 1 } };
       document.querySelector('ytd-app').dispatchEvent(new CustomEvent('yt-navigate', { detail: { endpoint: ep }, bubbles: true, composed: true }));
     } catch (e) {}
-    setTimeout(() => { if (location.pathname === '/results') location.href = url; }, 800);
+    setTimeout(() => { if (location.href === before) location.href = url; }, 800);
   }
 
   /* ---------- one expanded playlist ---------- */
@@ -177,9 +180,13 @@
     return box;
   }
 
-  const lockups = () => [...document.querySelectorAll('ytd-search ytd-item-section-renderer > #contents > :is(yt-lockup-view-model, ytd-playlist-renderer, ytd-radio-renderer)')];
+  const lockups = () => [...document.querySelectorAll('yt-lockup-view-model, ytd-playlist-renderer, ytd-grid-playlist-renderer, ytd-radio-renderer')];
   function listOf(lk) {
+    if (lk.closest('ytd-playlist-video-renderer, ytd-playlist-panel-video-renderer')) return null;
+    if (lk.matches('yt-lockup-view-model') && !lk.closest('ytd-search') &&
+        !lk.querySelector('a[href*="/playlist?"], yt-collection-thumbnail-view-model, yt-collections-stack, .ytCollectionThumbnailViewModelHost')) return null;
     for (const a of lk.querySelectorAll('a[href*="list="]')) {
+      if (a.closest('.wvp-wrap,.xpl-box')) continue;
       try { const l = new URL(a.href, location.origin).searchParams.get('list'); if (l) return l; } catch (e) {}
     }
     return null;
@@ -216,16 +223,18 @@
 
   /* ---------- adding the + / − buttons ---------- */
   function scan() {
-    if (location.pathname !== '/results') return;
     const seen = new Set();
     for (const lk of lockups()) {
       const list = listOf(lk);
-      if (!list) continue;   // a normal video card
+      if (!list) {
+        lk.querySelector('.xpl-tg')?.remove();
+        continue;
+      }
       seen.add(lk);
       let btn = lk.querySelector('.xpl-tg');
       if (btn && btn.dataset.list !== list) { btn.remove(); btn = null; }
       if (!btn) {
-        const h = lk.querySelector('h3');
+        const h = lk.querySelector('h3, #meta, #details');
         if (!h) continue;
         btn = el('button', 'xpl-tg', '+'); btn.type = 'button'; btn.dataset.list = list; btn.title = 'Show the videos of this playlist';
         const stop = e => { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); };
