@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Research and Filters
 // @namespace    xgx-youtube
-// @version      1.0.0
+// @version      1.1.0
 // @description  Compare videos, search captions, find similar videos and filter cards. Requires Whole video in one picture.
 // @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-research-filters.user.js
 // @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-research-filters.user.js
@@ -29,7 +29,7 @@ function attach(){
       channel:channel?.textContent.trim().split(' · ')[0] || ''};
   }
   function actions(r,w,id) {
-    const area = el('div','wvp-actions');
+    const area = w.querySelector('.wvp-actions') || el('div','wvp-actions');
     const add = button('Compare', () => {
       if (selected.has(id)) selected.delete(id);
       else if (selected.size === 3) return research('Remove a video to compare another one.');
@@ -241,10 +241,16 @@ function attach(){
   const researchBtn = button('Research',()=>research());
   const filterBtn = button('Filters',()=>filters());
 
- bar.append(researchBtn,filterBtn);
+ (api.extras||bar).append(researchBtn,filterBtn);
+ const style=el('style');
+ style.textContent=`@media(hover:hover) and (pointer:fine){
+ .wvp-wrap>.wvp-actions{transition:opacity .15s}
+ :not(:hover):not(:focus-within)>.wvp-wrap>.wvp-actions{opacity:0;pointer-events:none}
+ }`;
+ document.head.append(style);
  Object.assign(api,{actions,hidden,draw(){
- researchBtn.hidden=!S.on||S.fold;
- filterBtn.hidden=S.on&&S.fold;
+ researchBtn.hidden=!S.on;
+ filterBtn.hidden=false;
  }});
  document.querySelectorAll('.wvp-wrap[data-v]:not(.wvp-tray *)').forEach(w=>actions(w.parentElement,w,w.dataset.v));
  window.addEventListener('yt-navigate-start',()=>dialog.close());

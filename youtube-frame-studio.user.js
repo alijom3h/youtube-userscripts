@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube Frame Studio
 // @namespace    xgx-youtube
-// @version      1.1.1
+// @version      1.2.0
 // @description  Channel limits, page-only hiding, similarity and layouts. Requires Whole video in one picture.
 // @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-frame-studio.user.js
 // @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-frame-studio.user.js
@@ -73,8 +73,8 @@ function layout(){
  .wvp-wrap .wvp-btn:not(.on){color:#202124!important;background:#e6e6e6!important}
  html[dark] .wvp-wrap .wvp-btn:not(.on){color:#fafafa!important;background:#383838!important}
  .wvp-wrap .wvp-btn:hover{outline:2px solid #3ea6ff}
- body>.wvp-dock{z-index:21000;top:calc(var(--ytd-masthead-height,56px) + 60px)}
  html[dark] .wvp-dock .wvp-bar{background:#242424;color:#fafafa}
+ @media(hover:hover) and (pointer:fine){:not(:hover):not(:focus-within)>.wvp-wrap>.wvp-actions{opacity:0;pointer-events:none}}
  .fs-launch{background:#164a49!important;color:#a8f4e8!important}
  ${o.frame?'.wvp-g{grid-template-columns:repeat(auto-fit,minmax(min(100%,'+o.frame+'px),1fr))!important}':''}
  ${layoutRules(o,cols)}
@@ -89,14 +89,15 @@ function entry(w){
  const card=w.parentElement,id=w.dataset.v,M=w._M;
  const channel=card.querySelector('#channel-name a[href],a[href^="/@"],a[href^="/channel/"],a[href^="/user/"],.xpl-s');
  const owner=location.pathname.match(/^\/(?:@[^/]+|channel\/[^/]+|user\/[^/]+)/)?.[0];
- const name=channel?.textContent.trim().split(' · ')[0]||'';
+ const byline=card.closest('#related') && card.querySelector('#channel-name,span.ytAttributedStringHost[class*="ytContentMetadataViewModelMetadata"],.yt-content-metadata-view-model__metadata-row');
+ const name=channel?.textContent.trim().split(' · ')[0]||byline?.textContent?.trim()||'';
  const title=card.querySelector('a#video-title,h3 a,.xpl-t,#video-title-link,h3')?.textContent.trim()||id;
  const meta=card.querySelector('#metadata-line,.yt-content-metadata-view-model,.xpl-s')?.textContent||'';
  const views=meta.match(/([\d.,]+)\s*([kmb]?)\s*views?/i);
  const age=meta.match(/([\d.,]+)\s*(second|minute|hour|day|week|month|year)s? ago/i);
  const dur=card.querySelector('ytd-thumbnail-overlay-time-status-renderer,.yt-badge-shape__text')?.textContent.trim();
  const rating=parseFloat(card.querySelector('.ylr-ratio')?.textContent);
- return {w,card,id,M,title,name,rating:Number.isFinite(rating)?rating:-1,channel:channel?.pathname?.toLowerCase()||name.toLowerCase()||owner?.toLowerCase()||''||owner?.toLowerCase()||'',views:views?Number(views[1].replaceAll(',',''))*({k:1e3,m:1e6,b:1e9}[views[2].toLowerCase()]||1):0,age:age?Number(age[1])*({second:1,minute:60,hour:3600,day:86400,week:604800,month:2592000,year:31536000}[age[2].toLowerCase()]):Infinity,dur:M?.dur||(/^\d+(:\d+)+$/.test(dur)?dur.split(':').reduce((n,x)=>n*60+Number(x),0):0)};
+ return {w,card,id,M,title,name,rating:Number.isFinite(rating)?rating:-1,channel:channel?.pathname?.toLowerCase()||name.toLowerCase()||owner?.toLowerCase()||'',views:views?Number(views[1].replaceAll(',',''))*({k:1e3,m:1e6,b:1e9}[views[2].toLowerCase()]||1):0,age:age?Number(age[1])*({second:1,minute:60,hour:3600,day:86400,week:604800,month:2592000,year:31536000}[age[2].toLowerCase()]):Infinity,dur:M?.dur||(/^\d+(:\d+)+$/.test(dur)?dur.split(':').reduce((n,x)=>n*60+Number(x),0):0)};
 }
 function collect(){
  return all('.wvp-wrap[data-v]').filter(w=>!w.closest('.wvp-dock,.wvp-panel,[hidden],[data-wvp-hidden],.wvp-tray') && w.parentElement.matches('ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,yt-lockup-view-model,ytd-grid-video-renderer,ytd-playlist-video-renderer,ytd-playlist-panel-video-renderer,[data-wvp-id],ytd-reel-item-renderer,ytm-shorts-lockup-view-model,ytd-video-with-context-renderer,ytd-channel-video-player-renderer')).map(entry);
@@ -151,7 +152,9 @@ function apply(){
     if(k){excluded.add(k);shown.clear();apply()}
    },'wvp-btn fs-channel');
    action.title='Hide videos from this channel until you leave this page. Restore in Studio → Channels.';
-   (e.w.querySelector('.wvp-actions')||e.w).append(action);
+   let actions=e.w.querySelector('.wvp-actions');
+   if(!actions){actions=node('div',null,'wvp-actions');e.w.append(actions)}
+   actions.append(action);
   }
  }
 
@@ -310,7 +313,8 @@ function layoutRules(o,cols){
 const launch=btn('Studio',()=>settings(),'wvp-btn fs-launch');
 function mount(){
  const bar=document.querySelector('.wvp-bar');
- if(bar&&launch.parentNode!==bar)bar.append(launch);
+ const target=bar?.framesAPI?.extras||bar;
+ if(target&&launch.parentNode!==target)target.prepend(launch);
  apply();
 }
 let timer;

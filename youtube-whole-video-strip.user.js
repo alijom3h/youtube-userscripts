@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Whole video in one picture (search results)
 // @namespace    xgx-youtube
-// @version      3.1.1
+// @version      3.2.0
 // @description  Smart and unique frame previews, storyboard zoom and frame color search across YouTube.
 // @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
 // @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
@@ -60,7 +60,7 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
 
 
 
-.wvp-dock{position:fixed;top:calc(var(--ytd-masthead-height,56px) + 6px);right:12px;z-index:2000;max-width:calc(100vw - 24px);direction:ltr;color:var(--yt-spec-text-primary,#222);font:500 13px Roboto,Arial,sans-serif}
+.wvp-dock{position:sticky;top:var(--frames-top,56px);z-index:90;align-self:start;box-sizing:border-box;width:100%;max-width:100%;padding:6px 0;background:var(--yt-spec-base-background,#fff);direction:ltr;color:var(--yt-spec-text-primary,#222);font:500 13px Roboto,Arial,sans-serif}
 #yt-search-sort-bar > .wvp-dock{position:relative;inset:auto;z-index:auto;max-width:100%;color:inherit}
 #yt-search-sort-bar .wvp-bar{margin:0;padding:0;gap:6px;border:0;box-shadow:none;background:transparent}
 #yt-search-sort-bar .wvp-bar b{margin:0;min-width:44px}
@@ -69,6 +69,19 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
 #yt-search-sort-bar .wvp-tools button{padding:0}
 .wvp-bar,.wvp-tray{background:var(--yt-spec-base-background,#fff);border:1px solid #8885;border-radius:16px;box-shadow:0 3px 14px #0002;padding:5px}
 .wvp-bar{display:flex;align-items:center;gap:3px;flex-wrap:wrap;width:fit-content;margin-left:auto;max-width:100%;box-sizing:border-box}
+
+ytd-browse:has(.wvp-dock:not([hidden])),ytd-search:has(.wvp-dock:not([hidden])){overflow:clip!important}
+#yt-search-sort-bar.wvp-stick{position:sticky!important;top:var(--ytd-masthead-height,56px);z-index:90}
+.wvp-dock[hidden],body>.wvp-dock,html:has(:fullscreen) :is(.wvp-dock,.wvp-wrap,#wvp-pop),ytd-watch-flexy[fullscreen] .wvp-dock{display:none!important}
+.wvp-dock .wvp-bar{margin:0;gap:5px;width:100%;padding:7px;box-shadow:none;border-radius:12px}
+.wvp-dock .wvp-extras{display:flex;align-items:center;gap:5px;flex-wrap:wrap;flex:1 0 100%;min-width:0}
+.wvp-extras:empty{display:none}
+.wvp-extras .fs-launch{order:-1}
+.wvp-dock.compact .wvp-extras,#yt-search-sort-bar .wvp-extras{flex:0 1 auto}
+.wvp-dock .wvp-tray{max-width:100%;box-sizing:border-box}
+.wvp-dock[data-page="watch"] .wvp-btn{font-size:12px;padding:6px 9px}
+html[dark] .wvp-dock{background:#0f0f0f;color:#fafafa}
+html[dark] .wvp-bar{background:#242424}
 .wvp-bar b{margin:0 5px}
 .wvp-tray{margin-top:5px;width:min(760px,calc(100vw - 46px));padding:8px}
 .wvp-tray:empty,.wvp-dock [hidden],:fullscreen .wvp-dock{display:none!important}
@@ -543,7 +556,24 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
   const dock = el('div', 'wvp-dock'), bar = el('div', 'wvp-bar'), tray = el('div', 'wvp-tray');
   const toggle = el('button', 'wvp-btn'), fold = el('button', 'wvp-btn');
   dock.append(bar, tray);
+  dock.hidden=true;
   document.body.append(dock);
+  const extras=el('div','wvp-extras');
+  const pageType=()=> {
+    const path=location.pathname;
+    if(path==='/')return 'home';
+    if(/^\/(?:@|channel\/|user\/|c\/)/.test(path))return 'channel';
+    return path.split('/')[1];
+  };
+  S.folds ||= {};
+  S.initialFold ??= !!S.fold;
+  const initialFold=S.initialFold;
+  function setPage(){
+    const type=pageType();
+    dock.dataset.page=type;
+    S.fold=S.folds[type] ?? (type==='watch'||initialFold);
+  }
+  setPage();
   bar.append(el('b', '', 'Frames'), toggle);
   for (const n of counts) {
     const b = el('button', 'wvp-btn', String(n));
@@ -568,9 +598,12 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
     bar.append(b);
   }
 
-  bar.append(fold);
-  bar.framesAPI={S,save,scan,build,hidePop,button};
+  bar.append(fold,extras);
+  bar.framesAPI={extras,S,save,scan,build,hidePop,button};
   function draw() {
+    dock.classList.toggle('compact',S.fold||!S.on);
+    bar.firstElementChild.hidden=toggle.hidden=S.on&&S.fold;
+    fold.setAttribute('aria-expanded',String(!S.fold));
     toggle.textContent = S.on ? 'On' : 'Off';
     toggle.title = 'Toggle video frames';
     toggle.classList.toggle('on', S.on);
@@ -587,11 +620,11 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
     }
     bar.framesAPI.draw?.();
     fold.hidden = !S.on;
-    fold.textContent = S.fold ? S.frames + ' ▾' : '▴';
+    fold.textContent = S.fold ? S.frames + ' Frames ▾' : '▴';
     fold.title = S.fold ? 'Show frame counts' : 'Minimize controls';
     save();
   }
-  fold.onclick = () => { S.fold = !S.fold; draw(); };
+  fold.onclick = () => { S.folds[pageType()] = S.fold = !S.fold; draw(); };
   toggle.onclick = () => { S.on = !S.on; hidePop(true); tray.replaceChildren(); draw(); scan(); };
   draw();
 
@@ -611,11 +644,36 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
     const id = u.searchParams.get('v') || u.pathname.split('/')[2];
     return [id, {list:u.searchParams.get('list') || '', index:u.searchParams.get('index') || ''}];
   }
+
+  function placeDock(){
+    const type=pageType();
+    if(type!==dock.dataset.page){setPage();draw()}
+    const root=document.querySelector(type==='watch'?'ytd-watch-flexy:not([hidden]) #related':type==='results'?'ytd-search:not([hidden])':'ytd-browse:not([hidden])');
+    const card=root && Array.from(root.querySelectorAll(cards)).find(r=>!r.closest('[hidden],.wvp-dock') && identify(r)[0]);
+    const panel=type==='results'&&document.getElementById('yt-search-sort-bar');
+    if(panel&&getComputedStyle(panel).position==='static')panel.classList.add('wvp-stick');
+    const grid=card?.closest('ytd-rich-grid-renderer');
+    const list=card?.closest('ytd-playlist-video-list-renderer,yt-item-section-renderer,ytd-grid-renderer,ytd-section-list-renderer');
+    const host=panel || (type==='watch'?root:grid||list||root?.querySelector('#primary'));
+    dock.hidden=!host||!card;
+    if(!host||!card){
+      if(!dock.isConnected)document.body.append(dock);
+      return;
+    }
+    const anchor=Array.from(host.children).find(c=>c!==dock&&c.contains(card));
+    if(host!==dock.parentNode||(!panel&&anchor&&dock.nextElementSibling!==anchor)){
+      host.insertBefore(dock,panel?null:anchor||null);
+    }
+    if(!panel){
+      const mast=document.querySelector('#masthead-container')?.offsetHeight||56;
+      const chips=root.querySelector('ytd-feed-filter-chip-bar-renderer');
+      const tabs=type==='channel'&&root.querySelector('yt-tab-group-shape,#tabs-container');
+      dock.style.setProperty('--frames-top',(mast+(chips?.offsetHeight||0)+(tabs?.offsetHeight||0))+'px');
+    }
+  }
+  window.addEventListener('resize',later);
   function scan() {
-    // The sort panel already handles sticky positioning for all its rows.
-    const panel = location.pathname === '/results' && document.getElementById('yt-search-sort-bar');
-    const host = panel || document.body;
-    if (dock.parentNode !== host) host.append(dock);
+    placeDock();
     document.documentElement.classList.toggle('wvp-hide-shorts',!!bar.framesAPI.hidden && !!S.shorts);
     for (const r of document.querySelectorAll(cards)) {
       if (r.parentElement?.closest(cards) && !r.dataset.wvpId) continue;
@@ -640,7 +698,7 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
       (m.type === 'attributes' || [...m.addedNodes, ...m.removedNodes].some(n =>
         n.nodeType === 1 && (n.matches(cards + ',a[href],#yt-search-sort-bar') || n.querySelector(cards + ',a[href],#yt-search-sort-bar')))))) later();
   }).observe(document.documentElement, {childList:true, subtree:true, attributes:true, attributeFilter:['href','data-wvp-id']});
-  window.addEventListener('yt-navigate-start', () => { hidePop(true); tray.replaceChildren(); });
+  window.addEventListener('yt-navigate-start', () => { dock.hidden=true; hidePop(true); tray.replaceChildren(); });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (pinned) { e.stopPropagation(); unpin(); }
