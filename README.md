@@ -18,4 +18,4 @@ Choose a frame limit, then optionally enable **Smart** for scene changes or **Un
 - **Compare** adds a video to **Research**. Select up to three videos in one tab. Search available captions to open matching timestamps. Reloading clears the selection.
 - **Similar** opens a YouTube search based on the title.
 - **Hide** removes a video or channel from supported lists. **Filters** also supports Shorts, watched videos with visible progress of at least 90%, watch-page recommendations, title keywords and exact channel names. Reset all restores hidden cards. Settings are saved in this browser on YouTube.
-- Hover to preview, click to hold, double-click to play or use **Pin** to keep a strip visible. On search pages the toolbar joins YouTube Search Sort when available.
+- Hover to preview, click to hold a frame and double-click to play. On search pages the toolbar joins YouTube Search Sort when available.

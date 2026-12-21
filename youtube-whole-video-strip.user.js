@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Whole video in one picture (search results)
 // @namespace    xgx-youtube
-// @version      3.2.0
+// @version      3.2.1
 // @description  Smart and unique frame previews, storyboard zoom and frame color search across YouTube.
 // @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
 // @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
@@ -65,9 +65,8 @@ html[dark] .wvp-dialog{background:#191919;color:#eee}
 #yt-search-sort-bar .wvp-bar{margin:0;padding:0;gap:6px;border:0;box-shadow:none;background:transparent}
 #yt-search-sort-bar .wvp-bar b{margin:0;min-width:44px}
 #yt-search-sort-bar .wvp-bar button.on{background:#3ea6ff;color:#0f0f0f}
-#yt-search-sort-bar .wvp-tray{position:absolute;top:100%;right:0;max-width:100%;box-sizing:border-box;z-index:1}
 #yt-search-sort-bar .wvp-tools button{padding:0}
-.wvp-bar,.wvp-tray{background:var(--yt-spec-base-background,#fff);border:1px solid #8885;border-radius:16px;box-shadow:0 3px 14px #0002;padding:5px}
+.wvp-bar{background:var(--yt-spec-base-background,#fff);border:1px solid #8885;border-radius:16px;box-shadow:0 3px 14px #0002;padding:5px}
 .wvp-bar{display:flex;align-items:center;gap:3px;flex-wrap:wrap;width:fit-content;margin-left:auto;max-width:100%;box-sizing:border-box}
 
 ytd-browse:has(.wvp-dock:not([hidden])),ytd-search:has(.wvp-dock:not([hidden])){overflow:clip!important}
@@ -78,18 +77,14 @@ ytd-browse:has(.wvp-dock:not([hidden])),ytd-search:has(.wvp-dock:not([hidden])){
 .wvp-extras:empty{display:none}
 .wvp-extras .fs-launch{order:-1}
 .wvp-dock.compact .wvp-extras,#yt-search-sort-bar .wvp-extras{flex:0 1 auto}
-.wvp-dock .wvp-tray{max-width:100%;box-sizing:border-box}
 .wvp-dock[data-page="watch"] .wvp-btn{font-size:12px;padding:6px 9px}
 html[dark] .wvp-dock{background:#0f0f0f;color:#fafafa}
 html[dark] .wvp-bar{background:#242424}
 .wvp-bar b{margin:0 5px}
-.wvp-tray{margin-top:5px;width:min(760px,calc(100vw - 46px));padding:8px}
-.wvp-tray:empty,.wvp-dock [hidden],:fullscreen .wvp-dock{display:none!important}
-.wvp-tray .wvp-wrap{margin:0}
+.wvp-dock [hidden],:fullscreen .wvp-dock{display:none!important}
 .wvp-tools{display:flex;flex-direction:column;gap:4px}
 .wvp-tools button{flex:1;min-height:26px;font-size:12px;padding:0}
 .wvp-g{grid-template-columns:repeat(auto-fit,minmax(min(100%,74px),1fr));align-content:start;max-height:min(32vh,280px);overflow-y:auto!important;scrollbar-width:thin}
-.wvp-tray .wvp-g{max-height:38vh}
 .wvp-c:focus-visible{outline:2px solid #3ea6ff;outline-offset:-2px}
 :where(ytd-playlist-video-renderer,ytd-compact-video-renderer,ytd-playlist-panel-video-renderer,ytd-grid-video-renderer,yt-lockup-view-model,ytd-rich-item-renderer):has(> .wvp-wrap){flex-wrap:wrap!important;height:auto!important}
 .wvp-wrap{flex:0 0 100%;min-width:0;grid-column:1/-1}
@@ -454,7 +449,7 @@ html[dark] .wvp-bar{background:#242424}
 
   function note(w, text) { w._g.parentNode.remove(); w._status.textContent = text; w.style.margin = '2px 0 12px'; }
 
-  function build(r, id, params, fixed = false, comparing = false) {
+  function build(r, id, params, fixed = false) {
     const w = el('div', 'wvp-wrap'); w.dataset.v = id;
     Object.assign(w.dataset, params);
     w.addEventListener('click', e => e.stopPropagation());
@@ -462,19 +457,6 @@ html[dark] .wvp-bar{background:#242424}
     const row = el('div', 'wvp'), g = el('div', 'wvp-g'), more = el('button', 'wvp-more', '+');
     more.hidden = true;
     const tools = el('div', 'wvp-tools');
-    const pin = el('button', 'wvp-more', fixed ? '×' : 'Pin');
-    pin.title = fixed ? 'Unpin frames' : 'Keep these frames at the top while scrolling';
-    pin.setAttribute('aria-label', pin.title);
-    pin.onclick = e => {
-      e.preventDefault(); hidePop(true);
-      tray.replaceChildren();
-      if (!fixed) {
-        const copy = build(tray, id, params, true);
-        copy._open = w._open;
-        refresh(copy);
-      }
-    };
-    if (!comparing) tools.append(pin);
     tools.append(more);
     row.append(g, tools); w.append(row); w._g = g; w._more = more; w._open = false;
     w._status = el('div','wvp-note');
@@ -553,9 +535,9 @@ html[dark] .wvp-bar{background:#242424}
     }
   }, { rootMargin: '350px 0px' });
 
-  const dock = el('div', 'wvp-dock'), bar = el('div', 'wvp-bar'), tray = el('div', 'wvp-tray');
+  const dock = el('div', 'wvp-dock'), bar = el('div', 'wvp-bar');
   const toggle = el('button', 'wvp-btn'), fold = el('button', 'wvp-btn');
-  dock.append(bar, tray);
+  dock.append(bar);
   dock.hidden=true;
   document.body.append(dock);
   const extras=el('div','wvp-extras');
@@ -625,7 +607,7 @@ html[dark] .wvp-bar{background:#242424}
     save();
   }
   fold.onclick = () => { S.folds[pageType()] = S.fold = !S.fold; draw(); };
-  toggle.onclick = () => { S.on = !S.on; hidePop(true); tray.replaceChildren(); draw(); scan(); };
+  toggle.onclick = () => { S.on = !S.on; hidePop(true); draw(); scan(); };
   draw();
 
   const cards = [
@@ -698,11 +680,10 @@ html[dark] .wvp-bar{background:#242424}
       (m.type === 'attributes' || [...m.addedNodes, ...m.removedNodes].some(n =>
         n.nodeType === 1 && (n.matches(cards + ',a[href],#yt-search-sort-bar') || n.querySelector(cards + ',a[href],#yt-search-sort-bar')))))) later();
   }).observe(document.documentElement, {childList:true, subtree:true, attributes:true, attributeFilter:['href','data-wvp-id']});
-  window.addEventListener('yt-navigate-start', () => { dock.hidden=true; hidePop(true); tray.replaceChildren(); });
+  window.addEventListener('yt-navigate-start', () => { dock.hidden=true; hidePop(true); });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (pinned) { e.stopPropagation(); unpin(); }
-    else tray.replaceChildren();
   }, true);
   window.addEventListener('yt-navigate-finish', later);
   window.addEventListener('yt-page-data-updated', later);
@@ -772,7 +753,7 @@ function entry(w){
  return {w,card,id,M,title,name,rating:Number.isFinite(rating)?rating:-1,channel:channel?.pathname?.toLowerCase()||name.toLowerCase(),views:views?Number(views[1].replaceAll(',',''))*({k:1e3,m:1e6,b:1e9}[views[2].toLowerCase()]||1):0,age:age?Number(age[1])*({second:1,minute:60,hour:3600,day:86400,week:604800,month:2592000,year:31536000}[age[2].toLowerCase()]):Infinity,dur:M?.dur||(/^\d+(:\d+)+$/.test(dur)?dur.split(':').reduce((n,x)=>n*60+Number(x),0):0)};
 }
 function collect(){
- return all('.wvp-wrap[data-v]').filter(w=>!w.closest('.wvp-dock,.wvp-panel,[hidden],[data-wvp-hidden],.wvp-tray') && w.parentElement.matches('ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,yt-lockup-view-model,ytd-grid-video-renderer,ytd-playlist-video-renderer,ytd-playlist-panel-video-renderer,[data-wvp-id],ytd-reel-item-renderer,ytm-shorts-lockup-view-model,ytd-video-with-context-renderer,ytd-channel-video-player-renderer')).map(entry);
+ return all('.wvp-wrap[data-v]').filter(w=>!w.closest('.wvp-dock,.wvp-panel,[hidden],[data-wvp-hidden]') && w.parentElement.matches('ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,yt-lockup-view-model,ytd-grid-video-renderer,ytd-playlist-video-renderer,ytd-playlist-panel-video-renderer,[data-wvp-id],ytd-reel-item-renderer,ytm-shorts-lockup-view-model,ytd-video-with-context-renderer,ytd-channel-video-player-renderer')).map(entry);
 }
 
 // Sample small RGB tiles locally. Skip inaccessible sheets rather than guessing.
