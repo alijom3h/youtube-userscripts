@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube - Whole video in one picture (search results)
 // @namespace    xgx-youtube
-// @version      3.2.1
+// @version      3.2.2
 // @description  Smart and unique frame previews, storyboard zoom and frame color search across YouTube.
 // @updateURL    https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
 // @downloadURL  https://raw.githubusercontent.com/alijom3h/youtube-userscripts/main/youtube-whole-video-strip.user.js
@@ -24,7 +24,6 @@ try {
   if (!counts.includes(S.frames)) S.frames = 10;
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
   const FULL = 200;          // frames shown when one strip is expanded
-  const PER_ROW = 10;
 
   /* ---------- small helpers ---------- */
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -429,10 +428,11 @@ html[dark] .wvp-bar{background:#242424}
     const g = w._g, M = w._M;
     g.textContent = '';
     if (M) n = Math.min(n, M.small.count);
-    const cols = Math.min(n, PER_ROW), a = M ? M.small.w / M.small.h : 16 / 9;
-    g.style.gridTemplateColumns = 'repeat(auto-fit,minmax(min(100%,max(72px,calc((100% - 18px)/10))),1fr))';
+    // Fill the card at any width. Keep timestamps readable on narrow frames.
+    const aspect = M ? M.small.w / M.small.h : 16 / 9;
+    const minWidth = Math.round(Math.max(56, Math.min(96, 76 * aspect)));
+    g.style.gridTemplateColumns = `repeat(auto-fit,minmax(min(100%,${minWidth}px),1fr))`;
     g.scrollTop = 0;
-    g.style.maxWidth = a < 1 ? Math.round(cols * 110 * a + (cols - 1) * 2) + 'px' : '';
     for (let k = 0; k < n; k++) {
       const c = el('a', 'wvp-c');
       c.style.aspectRatio = M ? M.small.w + ' / ' + M.small.h : '16 / 9';
